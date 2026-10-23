@@ -1,3 +1,7 @@
 # dependencies
 /node_modules
 /dist/site
+
+# zero-downtime deploys (scripts/deploy.sh): release folders and local settings
+/.deploy/
+/.deploy.env

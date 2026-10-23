@@ -1,0 +1,189 @@
+# Shared by scripts/deploy.sh and scripts/rollback.sh. Sourced, not run.
+#
+# Same approach as the lessons site's scripts/deploy-lib.sh: bash 3.2
+# compatible (so it can be tried on macOS), and anything filesystem-subtle
+# goes through node, which behaves the same on every platform.
+
+say() { printf '\n\033[1m==> %s\033[0m  \033[2m%s\033[0m\n' "$*" "$(date +%H:%M:%S)"; }
+info() { printf '    %s\n' "$*"; }
+warn() { printf '\033[33m    ! %s\033[0m\n' "$*" >&2; }
+die() {
+  printf '\n\033[31mStopped: %s\033[0m\n' "$*" >&2
+  exit 1
+}
+
+# APP_DIR is the main checkout. The preview server runs from it (its
+# vite.config.ts and node_modules), serving whatever .deploy/current points at.
+resolve_paths() {
+  local here common
+  here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
+  common=$(cd "$here" && cd "$(git rev-parse --git-common-dir)" && pwd -P)
+  APP_DIR=$(dirname "$common")
+  DEPLOY_DIR="$APP_DIR/.deploy"
+  RELEASES_DIR="$DEPLOY_DIR/releases"
+  CURRENT="$DEPLOY_DIR/current"
+  SERVED="$CURRENT/dist/site"
+  mkdir -p "$RELEASES_DIR"
+}
+
+# Settings, from the environment first and then APP_DIR/.deploy.env (see
+# .deploy.env.example). Only known keys are read.
+load_config() {
+  local file="$APP_DIR/.deploy.env" line key value
+  if [ -f "$file" ]; then
+    while IFS= read -r line || [ -n "$line" ]; do
+      case "$line" in '' | '#'*) continue ;; esac
+      key=${line%%=*}
+      value=${line#*=}
+      value=${value%\"}
+      value=${value#\"}
+      case "$key" in
+        PLUGINS_APP | PLUGINS_PORT | SMOKE_PORT | KEEP_RELEASES | PUBLIC_URL) ;;
+        *)
+          warn "ignoring unknown setting $key in .deploy.env"
+          continue
+          ;;
+      esac
+      eval "[ -n \"\${$key+x}\" ]" || printf -v "$key" '%s' "$value"
+    done <"$file"
+  fi
+  : "${PLUGINS_APP:=plugins}" "${PLUGINS_PORT:=5173}" "${SMOKE_PORT:=5183}"
+  : "${KEEP_RELEASES:=5}" "${PUBLIC_URL:=}"
+  # `npm run build:plugins` builds for this base path (vite.config.ts).
+  BASE=/pickcode-plugins
+}
+
+ensure_tools() {
+  if ! command -v pm2 >/dev/null 2>&1 && [ -f "$APP_DIR/setup-backend.sh" ]; then
+    set +u
+    # shellcheck disable=SC1091
+    . "$APP_DIR/setup-backend.sh" >/dev/null
+    set -u
+  fi
+  local tool
+  for tool in git node npm curl pm2; do
+    command -v "$tool" >/dev/null 2>&1 || die "$tool isn't on PATH. Run 'source setup-backend.sh' first."
+  done
+}
+
+acquire_lock() {
+  LOCK="$DEPLOY_DIR/lock"
+  if ! mkdir "$LOCK" 2>/dev/null; then
+    local pid
+    pid=$(cat "$LOCK/pid" 2>/dev/null || true)
+    if [ -n "$pid" ] && ps -p "$pid" >/dev/null 2>&1; then
+      die "another deploy or rollback is running (started by $(cat "$LOCK/who" 2>/dev/null || echo someone)). Wait for it to finish."
+    fi
+    warn "clearing a lock left by an interrupted run"
+    rm -rf "$LOCK"
+    mkdir "$LOCK" || die "couldn't take the deploy lock at $LOCK"
+  fi
+  echo "$$" >"$LOCK/pid"
+  echo "${USER:-unknown} at $(date '+%Y-%m-%d %H:%M:%S')" >"$LOCK/who"
+}
+
+release_lock() {
+  if [ -n "${LOCK:-}" ] && [ "$(cat "$LOCK/pid" 2>/dev/null)" = "$$" ]; then rm -rf "$LOCK"; fi
+}
+
+# Repoints the `current` link in one rename (see the lessons site's
+# deploy-lib.sh for why not `ln -sfn`).
+switch_link() {
+  node -e '
+    const fs = require("fs");
+    const [target, link] = process.argv.slice(1);
+    const tmp = `${link}.tmp-${process.pid}`;
+    try { fs.unlinkSync(tmp); } catch {}
+    fs.symlinkSync(target, tmp);
+    fs.renameSync(tmp, link);
+  ' "$1" "$2"
+}
+
+current_release() {
+  if [ -L "$CURRENT" ]; then readlink "$CURRENT"; fi
+}
+
+copy_missing() {
+  node -e '
+    const fs = require("fs");
+    const [from, to] = process.argv.slice(1);
+    fs.cpSync(from, to, { recursive: true, force: false, errorOnExist: false });
+  ' "$1" "$2"
+}
+
+http_code() {
+  curl -s -o /dev/null -m "${2:-20}" -w '%{http_code}' "$1" 2>/dev/null || true
+}
+
+wait_for_200() { # wait_for_200 <url> <seconds>
+  local deadline=$(($(date +%s) + $2))
+  while [ "$(date +%s)" -lt "$deadline" ]; do
+    [ "$(http_code "$1" 10)" = 200 ] && return 0
+    sleep 1
+  done
+  return 1
+}
+
+# Checks a built dist/site folder: the manifest parses and every file it
+# lists exists. Prints the plugin count; with a second folder, also warns
+# about plugins that are in that one but not this one.
+check_build() {
+  node -e '
+    const fs = require("fs"), path = require("path");
+    const [dir, prevDir] = process.argv.slice(1);
+    const read = (d) => JSON.parse(fs.readFileSync(path.join(d, "plugins-manifest.json"), "utf8"));
+    if (!fs.existsSync(path.join(dir, "index.html"))) { console.error("index.html is missing"); process.exit(1); }
+    let manifest;
+    try { manifest = read(dir); } catch (e) { console.error(`plugins-manifest.json is unreadable: ${e.message}`); process.exit(1); }
+    const missing = [];
+    for (const [plugin, entry] of Object.entries(manifest)) {
+      for (const [key, value] of Object.entries(entry)) {
+        if (typeof value === "string") { urls(plugin, [value]); continue; }
+        // The site always runs the BasicJS implementation, Python included, so
+        // the implUrl of other languages is listed but never fetched (and often has no file).
+        urls(plugin, Object.entries(value || {})
+          .filter(([k, v]) => typeof v === "string" && (k !== "implUrl" || key === "BasicJS"))
+          .map(([, v]) => v));
+      }
+    }
+    function urls(plugin, list) {
+      for (const url of list) if (!fs.existsSync(path.join(dir, url))) missing.push(`${plugin}: ${url}`);
+    }
+    if (missing.length) { console.error("files the manifest lists are missing:\n  " + missing.join("\n  ")); process.exit(1); }
+    console.log(Object.keys(manifest).length);
+    if (prevDir && fs.existsSync(path.join(prevDir, "plugins-manifest.json"))) {
+      const gone = Object.keys(read(prevDir)).filter((p) => !(p in manifest));
+      if (gone.length) console.error(`no longer in the manifest: ${gone.join(", ")}`);
+    }
+  ' "$@"
+}
+
+# The manifest served on $1 matches the one in folder $2.
+serves_manifest_of() {
+  local served
+  served=$(curl -s -m 20 "$1$BASE/plugins-manifest.json" 2>/dev/null) || return 1
+  [ "$served" = "$(cat "$2/plugins-manifest.json")" ]
+}
+
+# "<args>" of the pm2 app, or nothing when there isn't one.
+pm2_app_args() {
+  pm2 jlist 2>/dev/null | node -e '
+    let d = ""; process.stdin.on("data", (c) => (d += c)).on("end", () => {
+      let list = [];
+      try { list = JSON.parse(d.slice(d.indexOf("["))); } catch {}
+      const app = list.find((p) => p.name === process.argv[1]);
+      if (app) console.log([app.pm2_env.pm_exec_path, ...[].concat(app.pm2_env.args || [])].join(" "));
+    });' "$PLUGINS_APP"
+}
+
+kill_children() {
+  local parent=${1:-$$} child
+  for child in $(ps -axo pid=,ppid= | awk -v p="$parent" '$2 == p { print $1 }'); do
+    kill_children "$child"
+    kill "$child" 2>/dev/null || true
+  done
+}
+
+log_history() {
+  echo "$(date '+%Y-%m-%d %H:%M:%S') ${USER:-unknown} $*" >>"$DEPLOY_DIR/history.log"
+}
