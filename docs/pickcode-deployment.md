@@ -60,23 +60,28 @@ deploy, with no restart.
 2. Checks the build: `plugins-manifest.json` parses and every file it lists
    exists (implementations, starter/prefix/suffix and solution code,
    instructions). Warns about plugins that disappeared since the live release.
-3. Serves the build privately on a spare port and checks it answers.
-4. Copies the live release's `assets/` in, so pages that are already open can
-   still load their scripts.
+3. Serves the build privately on a spare port and checks it answers, then
+   deletes the release's `node_modules` (the live server uses the main
+   checkout's, so a release is only its built files).
+4. Copies the live release's own `assets/` in, so pages that are already open
+   can still load their scripts.
 5. Points `.deploy/current` at the new release, checks the live server now
    serves its manifest, and switches back if it doesn't (or if the deploy is
    interrupted).
-6. Keeps the newest 5 releases and fast-forwards the main checkout.
+6. Keeps the newest 5 releases, and fast-forwards the main checkout when the
+   deployed commit is on the branch it's on (so a test deploy of another
+   branch leaves it alone).
 
 ### Rolling back
 
 ```bash
-./scripts/rollback.sh          # back to the release before this one
+./scripts/rollback.sh          # back to the release that was live before this one
 ./scripts/rollback.sh --list
 ./scripts/rollback.sh --to <release-name>
 ```
 
-Instant, no downtime.
+Instant, no downtime. The release you rolled back from is marked, so a later
+plain `rollback.sh` never goes back to it.
 
 ### Options and settings
 
@@ -93,10 +98,11 @@ runs from the main checkout with the settings it started with. The deploy
 says so when that happens. Then, in the main checkout:
 
 ```bash
-npm ci && pm2 restart plugins
+npm install && pm2 restart plugins
 ```
 
-That's a second or two of downtime.
+That's a second or two of downtime. (`npm install` updates the packages in
+place. `npm ci` would delete them first, under the running server.)
 
 ### Setting up the server (once)
 
@@ -110,7 +116,9 @@ git pull                 # to get these scripts the first time
 ```
 
 That run restarts the preview server so it serves `.deploy/current`, which is
-a second or two of downtime. Later deploys have none.
+a second or two of downtime, and runs `pm2 save` so a reboot starts the new
+setup rather than the old one. If it fails after stopping the old app, it
+starts the old app again. Later deploys have no downtime.
 
 ### Verify
 
@@ -155,18 +163,19 @@ Common cause observed: permissions in `node_modules/.vite-temp`.
 
 This exact error caused the crash loop.
 
-Fix (in the main checkout, which the preview server runs from):
+The pm2 app now runs with `--configLoader runner`, which doesn't write those
+files, so this shouldn't come back. If it does, make the checkout writable by
+the whole group rather than one person (several people deploy), then restart:
 
 ```bash
 cd /var/www/html/pickcode-plugins
 source setup-backend.sh
-sudo chown -R <your_user>:users /var/www/html/pickcode-plugins
-rm -rf node_modules
-npm ci
+sudo chgrp -R users /var/www/html/pickcode-plugins
+sudo chmod -R g+w /var/www/html/pickcode-plugins
 pm2 restart plugins
 ```
 
-Why: Vite preview needs write access to temporary config files.
+Why: Vite preview used to write temporary config files under `node_modules`.
 
 ---
 

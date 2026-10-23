@@ -75,6 +75,8 @@ resolve_paths
 load_config
 ensure_tools
 acquire_lock
+# The shared group is the checkout's, which may not be the deployer's own.
+chgrp "$(ls -ld "$APP_DIR" | awk '{ print $4 }')" "$DEPLOY_DIR" "$RELEASES_DIR" 2>/dev/null || true
 chmod g+w "$DEPLOY_DIR" "$RELEASES_DIR" 2>/dev/null || true
 # New files take the folder's group (Linux needs setgid for that; macOS does it anyway).
 chmod g+s "$DEPLOY_DIR" "$RELEASES_DIR" 2>/dev/null || true
@@ -85,14 +87,30 @@ REL=""
 REL_DONE=0
 SMOKE_PID=""
 SWITCHED=0
+# Set once --first-run has deleted the old pm2 app, until the new one is confirmed.
+OLD_DELETED=0
+OLD_CMD=""
+OLD_CWD=""
 on_exit() {
   local status=$?
   if [ "$status" != 0 ]; then kill_children; fi
-  if [ -n "$SMOKE_PID" ]; then kill "$SMOKE_PID" 2>/dev/null || true; fi
+  if [ -n "$SMOKE_PID" ]; then
+    kill_children "$SMOKE_PID"
+    kill "$SMOKE_PID" 2>/dev/null || true
+  fi
   if [ "$SWITCHED" = 1 ] && [ "$REL_DONE" = 0 ] && [ -n "$PREV" ]; then
     warn "interrupted during the switch; putting $(basename "$PREV") back"
     switch_link "$PREV" "$CURRENT"
   fi
+  # A first run that failed after replacing the old app: start the old one
+  # again, as it was, rather than leave the site down.
+  if [ "$OLD_DELETED" = 1 ] && [ "$REL_DONE" = 0 ]; then
+    warn "putting the old '$PLUGINS_APP' app back ($OLD_CMD in $OLD_CWD)"
+    pm2 delete "$PLUGINS_APP" >/dev/null 2>&1 || true
+    (cd "$OLD_CWD" && pm2 start "$OLD_CMD" --name "$PLUGINS_APP" >/dev/null) ||
+      warn "couldn't start it; run: cd $OLD_CWD && pm2 start \"$OLD_CMD\" --name $PLUGINS_APP"
+  fi
+  if [ "$MODE" = first-run ] && [ "$REL_DONE" = 0 ] && [ -z "$PREV" ] && [ -L "$CURRENT" ]; then rm -f "$CURRENT"; fi
   if [ -n "$REL" ] && [ "$REL_DONE" = 0 ] && [ -d "$REL" ]; then
     if [ "$KEEP_FAILED" = 1 ]; then
       warn "kept the failed release for inspection: $REL"
@@ -129,9 +147,15 @@ case "$ARGS" in
   *)
     [ "$FIRST_RUN" = 1 ] || die "pm2 app '$PLUGINS_APP' isn't serving .deploy/current yet${ARGS:+ (it runs: $ARGS)}. Run this once with --first-run; that one run restarts it (a second or two of downtime)."
     MODE=first-run
+    OLD_CMD=$(pm2_app_args cmd)
+    OLD_CWD=$(pm2_app_args cwd)
     warn "first run: '$PLUGINS_APP' is restarted at the switch to serve .deploy/current."
     ;;
 esac
+
+# The build needs a full npm install (about 200 MB, deleted once the build
+# is checked), and the releases kept afterwards are a few MB each.
+check_space 600
 
 if [ "$(http_code "http://127.0.0.1:$SMOKE_PORT/" 3)" != 000 ]; then
   die "something is already listening on SMOKE_PORT $SMOKE_PORT. Set SMOKE_PORT in .deploy.env to a free port."
@@ -158,18 +182,19 @@ info "release folder: $REL"
 
 # ---------------------------------------------------------------------------
 say "Installing packages (npm $NPM_CMD)"
-(cd "$REL" && npm "$NPM_CMD" --no-audit --no-fund --loglevel=error) ||
+(cd "$REL" && nice -n 10 npm "$NPM_CMD" --no-audit --no-fund --loglevel=error) ||
   die "npm $NPM_CMD failed. The live site wasn't touched."
 
 say "Building"
-(cd "$REL" && npm run build:plugins) || die "the build failed. The live site wasn't touched."
+(cd "$REL" && nice -n 10 npm run build:plugins) || die "the build failed. The live site wasn't touched."
 
 say "Checking the build"
 COUNT=$(check_build "$REL/dist/site" "${PREV:+$PREV/dist/site}") || die "the build is incomplete (above). The live site wasn't touched."
 info "$COUNT plugins, every file the manifest lists is there"
+record_own_assets "$REL"
 
 say "Trying it privately on port $SMOKE_PORT"
-(cd "$REL" && exec npx vite preview --mode plugins --host 127.0.0.1 --port "$SMOKE_PORT" --strictPort --configLoader runner >"$REL/.smoke.log" 2>&1) &
+(cd "$REL" && exec ./node_modules/.bin/vite preview --mode plugins --host 127.0.0.1 --port "$SMOKE_PORT" --strictPort --configLoader runner >"$REL/.smoke.log" 2>&1) &
 SMOKE_PID=$!
 wait_for_200 "http://127.0.0.1:$SMOKE_PORT$BASE/plugins-manifest.json" 60 || {
   tail -n 20 "$REL/.smoke.log" | sed 's/^/      /' >&2
@@ -185,12 +210,17 @@ for p in /plugins-manifest.json $SAMPLE; do
   info "$code  $BASE$p"
   [ "$code" = 200 ] || die "$BASE$p didn't load from the new build. The live site wasn't touched."
 done
+kill_children "$SMOKE_PID"
 kill "$SMOKE_PID" 2>/dev/null || true
 wait "$SMOKE_PID" 2>/dev/null || true
 SMOKE_PID=""
+# The live server runs from the main checkout's packages, and a release is
+# only files from here on, so its packages would just take up space.
+rm -rf "$REL/node_modules"
 
-if [ -n "$PREV" ] && [ -d "$PREV/dist/site/assets" ]; then
-  copy_missing "$PREV/dist/site/assets" "$REL/dist/site/assets"
+if [ -n "$PREV" ]; then
+  copy_own_assets "$PREV" "$REL"
+  basename "$PREV" >"$REL/.previous"
   info "copied $(basename "$PREV")'s assets in, for pages that are already open"
 fi
 
@@ -200,8 +230,11 @@ say "Switching to $REL_NAME"
 switch_link "$REL" "$CURRENT"
 SWITCHED=1
 if [ "$MODE" = first-run ]; then
-  if [ -n "$ARGS" ]; then pm2 delete "$PLUGINS_APP" >/dev/null; fi
-  # Same flags as `npm run preview:plugins`, plus the folder to serve.
+  if [ -n "$ARGS" ]; then
+    pm2 delete "$PLUGINS_APP" >/dev/null
+    OLD_DELETED=1
+  fi
+  # `npm run preview:plugins`'s flags, plus a fixed port and the folder to serve.
   (cd "$APP_DIR" && pm2 start "npx vite preview --mode plugins --host 127.0.0.1 --port $PLUGINS_PORT --strictPort --configLoader runner --outDir $SERVED" --name "$PLUGINS_APP" >/dev/null) ||
     die "pm2 couldn't start the preview server. Check 'pm2 logs $PLUGINS_APP'."
 fi
@@ -223,6 +256,11 @@ REL_DONE=1
 SWITCHED=0
 touch "$REL/.deployed"
 log_history "deploy $REL_NAME $SHA"
+if [ "$MODE" = first-run ]; then
+  # Otherwise a reboot (or `pm2 resurrect`) brings back the old app.
+  pm2 save >/dev/null && info "saved the pm2 process list, so a reboot starts this setup" ||
+    warn "pm2 save failed; run 'pm2 save' so a reboot doesn't bring back the old app"
+fi
 
 # ---------------------------------------------------------------------------
 say "Cleaning up"
@@ -245,15 +283,20 @@ done
 git -C "$APP_DIR" worktree prune
 
 # The preview server runs from the main checkout, so bring it up to date (the
-# next run then uses this commit's scripts), and say when the server itself
-# needs a restart to pick up a change to how it serves.
+# next run then uses this commit's scripts). Only along the branch it's on:
+# a test deploy of another branch leaves it alone.
+UPSTREAM=$(git -C "$APP_DIR" rev-parse --abbrev-ref --symbolic-full-name '@{u}' 2>/dev/null || true)
 if [ -z "$(git -C "$APP_DIR" status --porcelain --untracked-files=no)" ] &&
-  git -C "$APP_DIR" merge-base --is-ancestor HEAD "$SHA" 2>/dev/null; then
-  BEFORE=$(git -C "$APP_DIR" rev-parse HEAD)
+  git -C "$APP_DIR" merge-base --is-ancestor HEAD "$SHA" 2>/dev/null &&
+  { [ "$UPSTREAM" = "$REF" ] || git -C "$APP_DIR" merge-base --is-ancestor "$SHA" "$UPSTREAM" 2>/dev/null; }; then
   git -C "$APP_DIR" merge --quiet --ff-only "$SHA" 2>/dev/null || true
-  if [ -n "$(git -C "$APP_DIR" diff --name-only "$BEFORE" "$SHA" -- vite.config.ts package.json package-lock.json)" ]; then
-    warn "vite.config.ts or the packages changed. The preview server keeps its old settings until it's restarted: run 'npm ci && pm2 restart $PLUGINS_APP' here (a second or two of downtime)."
-  fi
+fi
+# Say when the server itself needs a restart to pick up a change to how it
+# serves (it reads vite.config.ts and node_modules at startup).
+if [ -n "$(git -C "$APP_DIR" diff --name-only HEAD "$SHA" -- vite.config.ts package.json package-lock.json)" ]; then
+  warn "the preview server runs with the main checkout's vite.config.ts and packages, which differ from $SHORT's. Bring the checkout to $SHORT, then run 'npm install && pm2 restart $PLUGINS_APP' here (a second or two of downtime)."
+elif [ -n "$(git -C "$APP_DIR" diff --name-only "$(cat "$PREV/.release-commit" 2>/dev/null || echo HEAD)" "$SHA" -- vite.config.ts package.json package-lock.json 2>/dev/null)" ]; then
+  warn "vite.config.ts or the packages changed. The preview server keeps its old settings until it's restarted: run 'npm install && pm2 restart $PLUGINS_APP' here (a second or two of downtime)."
 fi
 
 say "Done: $REL_NAME is live"

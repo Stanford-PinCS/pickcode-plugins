@@ -103,12 +103,69 @@ current_release() {
   if [ -L "$CURRENT" ]; then readlink "$CURRENT"; fi
 }
 
-copy_missing() {
+# Lists the files a release's own build put in dist/site/assets, before any
+# older ones are copied in, so only those are ever passed on.
+record_own_assets() { # record_own_assets <release>
   node -e '
-    const fs = require("fs");
-    const [from, to] = process.argv.slice(1);
-    fs.cpSync(from, to, { recursive: true, force: false, errorOnExist: false });
+    const fs = require("fs"), path = require("path");
+    const root = path.join(process.argv[1], "dist/site/assets");
+    const walk = (d) => fs.readdirSync(d, { withFileTypes: true }).flatMap((e) =>
+      e.isDirectory() ? walk(path.join(d, e.name)) : [path.relative(root, path.join(d, e.name))]);
+    console.log(fs.existsSync(root) ? walk(root).join("\n") : "");
+  ' "$1" >"$1/.own-assets"
+}
+
+# Copies release $1's own assets into release $2, never overwriting a file.
+# (Copying everything instead would pass along every older build's files
+# too, so each release would grow with every deploy.)
+copy_own_assets() { # copy_own_assets <from-release> <to-release>
+  node -e '
+    const fs = require("fs"), path = require("path");
+    const [from, to] = process.argv.slice(1).map((r) => path.join(r, "dist/site/assets"));
+    if (!fs.existsSync(from)) process.exit(0);
+    let list;
+    try { list = fs.readFileSync(path.join(process.argv[1], ".own-assets"), "utf8").split("\n").filter(Boolean); }
+    catch { fs.cpSync(from, to, { recursive: true, force: false, errorOnExist: false }); process.exit(0); }
+    for (const f of list) {
+      const src = path.join(from, f), dst = path.join(to, f);
+      if (fs.existsSync(dst) || !fs.existsSync(src)) continue;
+      fs.mkdirSync(path.dirname(dst), { recursive: true });
+      fs.copyFileSync(src, dst);
+    }
   ' "$1" "$2"
+}
+
+# The release to go back to from release $1: the one that was live before
+# it (recorded at deploy time), else the newest earlier deployed one that
+# wasn't rolled back from.
+previous_release() { # previous_release <release>
+  local prev d
+  prev=$(cat "$1/.previous" 2>/dev/null || true)
+  if [ -n "$prev" ] && [ -f "$RELEASES_DIR/$prev/.deployed" ] && [ ! -f "$RELEASES_DIR/$prev/.rolled-back" ]; then
+    echo "$RELEASES_DIR/$prev"
+    return
+  fi
+  for d in $(ls -1 "$RELEASES_DIR" | sort -r); do
+    if [ "$d" \< "$(basename "$1")" ] && [ -f "$RELEASES_DIR/$d/.deployed" ] && [ ! -f "$RELEASES_DIR/$d/.rolled-back" ]; then
+      echo "$RELEASES_DIR/$d"
+      return
+    fi
+  done
+}
+
+# Stops before anything is built when the disk holding the releases has
+# less than $1 MB free.
+check_space() { # check_space <needed-mb>
+  local free mount
+  free=$(df -Pk "$RELEASES_DIR" 2>/dev/null | awk 'NR == 2 { print int($4 / 1024) }')
+  mount=$(df -Pk "$RELEASES_DIR" 2>/dev/null | awk 'NR == 2 { print $6 }')
+  if [ -z "$free" ]; then
+    warn "couldn't tell how much disk space is free; carrying on"
+    return 0
+  fi
+  [ "$free" -ge "$1" ] ||
+    die "only ${free} MB free on $mount, and a deploy needs about $1 MB. Free some space first (./scripts/rollback.sh --list shows the kept releases; KEEP_RELEASES in .deploy.env keeps fewer)."
+  info "${free} MB free on $mount (a deploy needs about $1 MB)"
 }
 
 http_code() {
@@ -165,15 +222,27 @@ serves_manifest_of() {
   [ "$served" = "$(cat "$2/plugins-manifest.json")" ]
 }
 
-# "<args>" of the pm2 app, or nothing when there isn't one.
-pm2_app_args() {
+# What the pm2 app runs, or nothing when there isn't one: with no argument
+# "<script> <args>"; with "cwd" the folder it runs in; with "cmd" the command
+# to give `pm2 start` to start it again (pm2 runs `pm2 start "npm run x"` as
+# `bash -c "npm run x"`).
+pm2_app_args() { # pm2_app_args [cwd|cmd]
   pm2 jlist 2>/dev/null | node -e '
     let d = ""; process.stdin.on("data", (c) => (d += c)).on("end", () => {
+      // pm2 can print a notice (e.g. "[PM2] Spawning daemon") before the JSON.
       let list = [];
-      try { list = JSON.parse(d.slice(d.indexOf("["))); } catch {}
+      for (const line of d.split("\n").reverse()) {
+        if (!line.trim().startsWith("[")) continue;
+        try { list = JSON.parse(line); break; } catch {}
+      }
       const app = list.find((p) => p.name === process.argv[1]);
-      if (app) console.log([app.pm2_env.pm_exec_path, ...[].concat(app.pm2_env.args || [])].join(" "));
-    });' "$PLUGINS_APP"
+      if (!app) return;
+      const e = app.pm2_env;
+      const args = [].concat(e.args || []);
+      if (process.argv[2] === "cwd") return console.log(e.pm_cwd);
+      if (process.argv[2] === "cmd" && /(^|\/)(ba)?sh$/.test(e.pm_exec_path) && args[0] === "-c") return console.log(args[1]);
+      console.log([e.pm_exec_path, ...args].join(" "));
+    });' "$PLUGINS_APP" "${1:-}"
 }
 
 kill_children() {
