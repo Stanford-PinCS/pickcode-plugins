@@ -258,6 +258,13 @@
       "solutionUrl": "/plugins-code/externalities/solutions/solutionCode.py"
     }
   },
+  "externality-tax": {
+    "instructionsUrl": "/plugins-code/externality-tax/instructions.md",
+    "BasicJS": {
+      "implUrl": "/plugins-code/externality-tax/languages/BasicJS/implementation.js",
+      "starterUrl": "/plugins-code/externality-tax/languages/BasicJS/starter-code/main.js"
+    }
+  },
   "force-addition": {
     "instructionsUrl": "/plugins-code/force-addition/instructions.md",
     "BasicJS": {
@@ -436,6 +443,15 @@
       "solutionUrl": "/plugins-code/marginal-utility/solutions/solutionCode.js"
     }
   },
+  "memory-model": {
+    "instructionsUrl": "/plugins-code/memory-model/instructions.md",
+    "BasicJS": {
+      "implUrl": "/plugins-code/memory-model/languages/BasicJS/implementation.js",
+      "starterUrl": "/plugins-code/memory-model/languages/BasicJS/starter-code/main.js",
+      "prefixUrl": "/plugins-code/memory-model/languages/BasicJS/starter-code/prefix.js",
+      "suffixUrl": "/plugins-code/memory-model/languages/BasicJS/starter-code/suffix.js"
+    }
+  },
   "molecular-geometry": {
     "instructionsUrl": "/plugins-code/molecular-geometry/instructions.md",
     "BasicJS": {
@@ -478,10 +494,24 @@
       "solutionUrl": "/plugins-code/money-creation/solutions/solutionCode.py"
     }
   },
+  "monopoly-oligopoly": {
+    "instructionsUrl": "/plugins-code/monopoly-oligopoly/instructions.md",
+    "BasicJS": {
+      "implUrl": "/plugins-code/monopoly-oligopoly/languages/BasicJS/implementation.js",
+      "starterUrl": "/plugins-code/monopoly-oligopoly/languages/BasicJS/starter-code/main.js"
+    }
+  },
   "music": {
     "BasicJS": {
       "implUrl": "/plugins-code/music/languages/BasicJS/implementation.js",
       "starterUrl": "/plugins-code/music/languages/BasicJS/starter-code/main.js"
+    }
+  },
+  "neurotransmitters": {
+    "instructionsUrl": "/plugins-code/neurotransmitters/instructions.md",
+    "BasicJS": {
+      "implUrl": "/plugins-code/neurotransmitters/languages/BasicJS/implementation.js",
+      "starterUrl": "/plugins-code/neurotransmitters/languages/BasicJS/starter-code/main.js"
     }
   },
   "particle-simulation": {
@@ -498,6 +528,13 @@
       "implUrl": "/plugins-code/planets/languages/BasicJS/implementation.js",
       "starterUrl": "/plugins-code/planets/languages/BasicJS/starter-code/main.js",
       "solutionUrl": "/plugins-code/planets/solutions/solutionCode.js"
+    }
+  },
+  "polar-functions": {
+    "instructionsUrl": "/plugins-code/polar-functions/instructions.md",
+    "BasicJS": {
+      "implUrl": "/plugins-code/polar-functions/languages/BasicJS/implementation.js",
+      "starterUrl": "/plugins-code/polar-functions/languages/BasicJS/starter-code/main.js"
     }
   },
   "population-ecology": {
@@ -642,6 +679,14 @@
       "implUrl": "/plugins-code/riemann-sum/languages/BasicJS/implementation.js",
       "starterUrl": "/plugins-code/riemann-sum/languages/BasicJS/starter-code/main.js",
       "solutionUrl": "/plugins-code/riemann-sum/solutions/solutionCode.js"
+    }
+  },
+  "sampling-distributions": {
+    "instructionsUrl": "/plugins-code/sampling-distributions/instructions.md",
+    "BasicJS": {
+      "implUrl": "/plugins-code/sampling-distributions/languages/BasicJS/implementation.js",
+      "starterUrl": "/plugins-code/sampling-distributions/languages/BasicJS/starter-code/main.js",
+      "prefixUrl": "/plugins-code/sampling-distributions/languages/BasicJS/starter-code/prefix.js"
     }
   },
   "simple-harmonic-motion": {
