@@ -85,10 +85,11 @@ export interface Question {
   explanation?: string;
 }
 
-/** A step body is prose with zero or more questions embedded in it. */
+/** A step body is prose with zero or more questions and collapsible blocks embedded in it. */
 export type StepSegment =
   | { kind: "prose"; markdown: string }
-  | { kind: "question"; question: Question };
+  | { kind: "question"; question: Question }
+  | { kind: "details"; summary: string; markdown: string };
 
 /**
  * Matches one <Question>...</Question> block. A function, not a constant: a
@@ -97,6 +98,22 @@ export type StepSegment =
  * calls this too, so the tag's syntax is defined in exactly one place.
  */
 export const questionBlockPattern = () => /<question>([\s\S]*?)<\/question>/gi;
+
+/**
+ * Matches one collapsible block, written as in HTML and GitHub markdown:
+ *
+ *   <details>
+ *   <summary>Show answer</summary>
+ *
+ *   Any markdown, code fences included.
+ *
+ *   </details>
+ *
+ * The summary is plain text. Blocks can't be nested.
+ */
+const DETAILS_BLOCK =
+  /<details>\s*<summary>([\s\S]*?)<\/summary>([\s\S]*?)<\/details>/;
+
 const OPTION_LINE = /^[-*]\s*\[([ xX])\]\s*(.+)$/;
 
 /**
@@ -139,23 +156,37 @@ export function parseQuestion(inner: string): Question | null {
 }
 
 /**
- * Splits one step's body into prose and question segments, in order, so the
- * renderer can hand prose to the markdown renderer and questions to the
- * question card. Prose-only bodies come back as a single segment.
+ * Splits one step's body into prose, question and details segments, in order,
+ * so the renderer can hand prose to the markdown renderer, questions to the
+ * question card and details to the collapsible block. Prose-only bodies come
+ * back as a single segment.
  */
 export function parseStepBody(body: string): StepSegment[] {
   const segments: StepSegment[] = [];
   let cursor = 0;
 
-  for (const match of body.matchAll(questionBlockPattern())) {
+  const blockPattern = new RegExp(
+    `${questionBlockPattern().source}|${DETAILS_BLOCK.source}`,
+    "gi"
+  );
+  for (const match of body.matchAll(blockPattern)) {
+    const [block, questionInner, summary, detailsInner] = match;
     const start = match.index ?? 0;
     const prose = body.slice(cursor, start).trim();
     if (prose) segments.push({ kind: "prose", markdown: prose });
 
-    const question = parseQuestion(match[1]);
-    if (question) segments.push({ kind: "question", question });
+    if (questionInner !== undefined) {
+      const question = parseQuestion(questionInner);
+      if (question) segments.push({ kind: "question", question });
+    } else {
+      segments.push({
+        kind: "details",
+        summary: summary.trim(),
+        markdown: detailsInner.trim(),
+      });
+    }
 
-    cursor = start + match[0].length;
+    cursor = start + block.length;
   }
 
   const trailing = body.slice(cursor).trim();

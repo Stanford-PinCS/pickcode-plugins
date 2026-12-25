@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { color, font, radius, space, type } from "./tokens";
+import { color, radius, space } from "./tokens";
+import { instructionCardStyle } from "./instructionCardStyle";
 import type { Question } from "./instructionSteps";
 
 /**
@@ -69,32 +70,21 @@ export function QuestionCard({
   };
 
   return (
-    <div
-      style={{
-        border: `1px solid ${color.border}`,
-        borderRadius: radius.md,
-        background: color.surface,
-        padding: space.sm,
-        marginBottom: space.sm,
-      }}
-    >
-      <div style={{ ...type.label, marginBottom: space.xs }}>
-        Check your understanding
+    <div style={instructionCardStyle.box}>
+      <div style={instructionCardStyle.title}>Check your understanding</div>
+
+      <div style={{ ...instructionCardStyle.body, marginBottom: space.sm }}>
+        {question.prompt}
       </div>
 
       <div
         style={{
-          fontFamily: font.ui,
-          fontSize: 14,
-          fontWeight: 600,
-          lineHeight: 1.4,
+          display: "flex",
+          flexDirection: "column",
+          gap: space.xs,
           marginBottom: space.sm,
         }}
       >
-        {question.prompt}
-      </div>
-
-      <div style={{ display: "flex", flexDirection: "column", gap: space.xs }}>
         {question.options.map((option, index) => {
           const isSolved = solvedIndex === index;
           const isWrong = wrongPicks.includes(index);
@@ -107,9 +97,7 @@ export function QuestionCard({
               aria-pressed={isSolved || isWrong}
               style={{
                 textAlign: "left",
-                fontFamily: font.ui,
-                fontSize: 13,
-                lineHeight: 1.35,
+                font: "inherit",
                 padding: "5px 8px",
                 borderRadius: radius.sm,
                 cursor: solved || isWrong ? "default" : "pointer",
@@ -141,10 +129,7 @@ export function QuestionCard({
       {(solved || wrongPicks.length > 0) && (
         <div
           style={{
-            fontFamily: font.ui,
-            fontSize: 12.5,
-            lineHeight: 1.4,
-            marginTop: space.sm,
+            marginBottom: space.sm,
             color: solved ? color.positive : color.negative,
           }}
         >
