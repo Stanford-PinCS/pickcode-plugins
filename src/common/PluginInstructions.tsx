@@ -18,8 +18,9 @@ import { KeyTermLayer } from "./KeyTermLayer";
  *
  * Shows one step at a time so the height stays fixed and the visualization
  * below never has to be resized or scrolled past. Steps come from the `##`
- * headings in the plugin's instructions.md, and a step may embed a
- * multiple-choice <Question> block, which renders as a QuestionCard.
+ * headings in the plugin's instructions.md. A step may embed a
+ * multiple-choice <Question> block, which renders as a QuestionCard, and
+ * <details> blocks (hints, answers), which stay closed until clicked.
  *
  * The only place instruction styling lives. Don't style instructions
  * inside a plugin.
@@ -134,6 +135,32 @@ const markdownComponents = {
   ),
 };
 
+/** A hint or an answer the student opens when they want it. */
+function DetailsBlock({
+  summary,
+  children,
+}: {
+  summary: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <details
+      style={{
+        border: `1px solid ${color.border}`,
+        borderRadius: radius.md,
+        background: color.surface,
+        padding: `${space.xs}px ${space.md}px`,
+        marginBottom: space.sm,
+      }}
+    >
+      <summary style={{ cursor: "pointer", fontWeight: 600, color: color.accent }}>
+        {summary}
+      </summary>
+      <div style={{ marginTop: space.xs }}>{children}</div>
+    </details>
+  );
+}
+
 function NavButton({
   label,
   onClick,
@@ -199,6 +226,16 @@ export function PluginInstructions({ markdown }: { markdown: string }) {
   const steps = parseSteps(filterForLanguage(body, hostLanguage()));
   const [index, setIndex] = useState(() => readStored(STEP_KEY, 0));
   const remarkPlugins = useMemo(() => [remarkGfm, remarkTermMark(terms)], [terms]);
+
+  const renderMarkdown = (text: string, key?: number) => (
+    <ReactMarkdown
+      key={key}
+      remarkPlugins={remarkPlugins}
+      components={markdownComponents}
+    >
+      {text}
+    </ReactMarkdown>
+  );
 
   const goTo = (i: number) => {
     setIndex(i);
@@ -371,25 +408,28 @@ export function PluginInstructions({ markdown }: { markdown: string }) {
           {step.title}
         </h2>
 
-        {parseStepBody(step.body).map((segment, i) =>
-          segment.kind === "question" ? (
-            <QuestionCard
-              key={i}
-              question={segment.question}
-              // Keyed by position so an answered question stays answered when
-              // the student pages away from the step and comes back.
-              storageKey={`pincs-question-${safeIndex}-${i}`}
-            />
-          ) : (
-            <ReactMarkdown
-              key={i}
-              remarkPlugins={remarkPlugins}
-              components={markdownComponents}
-            >
-              {segment.markdown}
-            </ReactMarkdown>
-          )
-        )}
+        {parseStepBody(step.body).map((segment, i) => {
+          if (segment.kind === "question") {
+            return (
+              <QuestionCard
+                key={i}
+                question={segment.question}
+                // Keyed by position so an answered question stays answered when
+                // the student pages away from the step and comes back.
+                storageKey={`pincs-question-${safeIndex}-${i}`}
+              />
+            );
+          }
+          if (segment.kind === "details") {
+            return (
+              // The step is part of the key so a block opened on one step doesn't leave the next step's block open.
+              <DetailsBlock key={`${safeIndex}-${i}`} summary={segment.summary}>
+                {renderMarkdown(segment.markdown)}
+              </DetailsBlock>
+            );
+          }
+          return renderMarkdown(segment.markdown, i);
+        })}
       </div>
 
       <div
