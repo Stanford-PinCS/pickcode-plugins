@@ -11,6 +11,7 @@ import {
 import { readTermsBlock } from "./keyTerms";
 import { remarkTermMark } from "./keyTermMarks";
 import { QuestionCard } from "./QuestionCard";
+import { instructionCard } from "./instructionCard";
 import { KeyTermLayer } from "./KeyTermLayer";
 
 /**
@@ -144,19 +145,11 @@ function DetailsBlock({
   children: React.ReactNode;
 }) {
   return (
-    <details
-      style={{
-        border: `1px solid ${color.border}`,
-        borderRadius: radius.md,
-        background: color.surface,
-        padding: `${space.xs}px ${space.md}px`,
-        marginBottom: space.sm,
-      }}
-    >
-      <summary style={{ cursor: "pointer", fontWeight: 600, color: color.accent }}>
+    <details style={instructionCard.box}>
+      <summary style={{ ...instructionCard.title, cursor: "pointer" }}>
         {summary}
       </summary>
-      <div style={{ marginTop: space.xs }}>{children}</div>
+      <div style={instructionCard.body}>{children}</div>
     </details>
   );
 }
