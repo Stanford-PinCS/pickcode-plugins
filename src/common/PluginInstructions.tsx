@@ -11,7 +11,7 @@ import {
 import { readTermsBlock } from "./keyTerms";
 import { remarkTermMark } from "./keyTermMarks";
 import { QuestionCard } from "./QuestionCard";
-import { instructionCard } from "./instructionCard";
+import { DetailsCard } from "./DetailsCard";
 import { KeyTermLayer } from "./KeyTermLayer";
 
 /**
@@ -21,7 +21,7 @@ import { KeyTermLayer } from "./KeyTermLayer";
  * below never has to be resized or scrolled past. Steps come from the `##`
  * headings in the plugin's instructions.md. A step may embed a
  * multiple-choice <Question> block, which renders as a QuestionCard, and
- * <details> blocks (hints, answers), which stay closed until clicked.
+ * <details> blocks (hints, answers), which render as DetailsCards.
  *
  * The only place instruction styling lives. Don't style instructions
  * inside a plugin.
@@ -135,24 +135,6 @@ const markdownComponents = {
     </td>
   ),
 };
-
-/** A hint or an answer the student opens when they want it. */
-function DetailsBlock({
-  summary,
-  children,
-}: {
-  summary: string;
-  children: React.ReactNode;
-}) {
-  return (
-    <details style={instructionCard.box}>
-      <summary style={{ ...instructionCard.title, cursor: "pointer" }}>
-        {summary}
-      </summary>
-      <div style={instructionCard.body}>{children}</div>
-    </details>
-  );
-}
 
 function NavButton({
   label,
@@ -416,9 +398,9 @@ export function PluginInstructions({ markdown }: { markdown: string }) {
           if (segment.kind === "details") {
             return (
               // The step is part of the key so a block opened on one step doesn't leave the next step's block open.
-              <DetailsBlock key={`${safeIndex}-${i}`} summary={segment.summary}>
+              <DetailsCard key={`${safeIndex}-${i}`} summary={segment.summary}>
                 {renderMarkdown(segment.markdown)}
-              </DetailsBlock>
+              </DetailsCard>
             );
           }
           return renderMarkdown(segment.markdown, i);

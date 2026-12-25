@@ -2,7 +2,7 @@ import type { CSSProperties } from "react";
 import { color, radius, space } from "./tokens";
 
 /** The box and title shared by everything set apart from the instructions' prose: questions, hints and answers. Text inside keeps the instructions' own font and size. */
-export const instructionCard = {
+export const instructionCardStyle = {
   box: {
     border: `1px solid ${color.border}`,
     borderRadius: radius.md,

@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { color, radius, space } from "./tokens";
-import { instructionCard } from "./instructionCard";
+import { instructionCardStyle } from "./instructionCardStyle";
 import type { Question } from "./instructionSteps";
 
 /**
@@ -70,10 +70,10 @@ export function QuestionCard({
   };
 
   return (
-    <div style={instructionCard.box}>
-      <div style={instructionCard.title}>Check your understanding</div>
+    <div style={instructionCardStyle.box}>
+      <div style={instructionCardStyle.title}>Check your understanding</div>
 
-      <div style={{ ...instructionCard.body, marginBottom: space.sm }}>
+      <div style={{ ...instructionCardStyle.body, marginBottom: space.sm }}>
         {question.prompt}
       </div>
 
