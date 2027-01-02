@@ -418,6 +418,21 @@
       "solutionUrl": "/plugins-code/limiting-reactant/solutions/solutionCode.py"
     }
   },
+  "limits": {
+    "instructionsUrl": "/plugins-code/limits/instructions.md",
+    "BasicJS": {
+      "implUrl": "/plugins-code/limits/languages/BasicJS/implementation.js",
+      "starterUrl": "/plugins-code/limits/languages/BasicJS/starter-code/main.js",
+      "prefixUrl": "/plugins-code/limits/languages/BasicJS/starter-code/prefix.js",
+      "solutionUrl": "/plugins-code/limits/solutions/solutionCode.js"
+    },
+    "Python": {
+      "implUrl": "/plugins-code/limits/languages/Python/implementation.js",
+      "starterUrl": "/plugins-code/limits/languages/Python/starter-code/main.py",
+      "prefixUrl": "/plugins-code/limits/languages/Python/starter-code/prefix.py",
+      "solutionUrl": "/plugins-code/limits/solutions/solutionCode.py"
+    }
+  },
   "marginal-revenue-product": {
     "instructionsUrl": "/plugins-code/marginal-revenue-product/instructions.md",
     "BasicJS": {
