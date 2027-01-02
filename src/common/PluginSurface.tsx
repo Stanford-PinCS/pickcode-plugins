@@ -98,6 +98,8 @@ export interface Stat {
   value: string;
   /** Defaults to ink. Pass a `color.series[n]` to tie a stat to its line. */
   color?: string;
+  /** Labels are shown in capitals. Set this when case matters, as in f(2), pH or p-value. */
+  keepCase?: boolean;
 }
 
 /** Placeholder for a statistic that has no value yet. */
@@ -203,6 +205,7 @@ export function StatRow({
             <div
               style={{
                 ...type.label,
+                ...(s.keepCase && { textTransform: "none" }),
                 fontSize: sizes.label * scale,
                 lineHeight: 1.2,
               }}
