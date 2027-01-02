@@ -481,7 +481,11 @@ const Component = observer(({ state }: ComponentProps) => {
             label: "Gap",
             value: done && gap !== null ? formatNumber(gap) : EMPTY,
           },
-          { label: `f(${formatNumber(c)})`, value: formatHeight(fc) },
+          {
+            label: `f(${formatNumber(c)})`,
+            value: formatHeight(fc),
+            keepCase: true,
+          },
         ]}
       />
     </PluginSurface>
